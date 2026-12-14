@@ -4,6 +4,7 @@ mod decode;
 pub mod eq;
 mod output;
 pub mod stream;
+pub(crate) mod dash;
 
 pub use output::{devices as output_devices, OutputChoice};
 

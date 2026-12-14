@@ -613,10 +613,13 @@ impl Backend {
                                     if song.source.is_none() {
                                         for module in &sources {
                                             if let Some(found) = modules::find_stream(&innertube.http, module, &track_of(&song)).await {
+                                                let Some(playable) = start_module_stream(&innertube, &song_id, &found).await else {
+                                                    continue;
+                                                };
                                                 if library.get_settings().await.prefs.pointer("/advanced/showStreamSourceToast").and_then(Value::as_bool) == Some(true) {
                                                     let _ = outgoing.send(Reply::Toast(format!("Playing from {}.", found.module)));
                                                 }
-                                                result = Some(Ok(start_module_stream(&innertube, &song_id, found)));
+                                                result = Some(Ok(playable));
                                                 break;
                                             }
                                         }
@@ -1932,12 +1935,37 @@ async fn start_device_stream(link: &Arc<LinkHub>, device_id: &str, song: &SongIt
     Ok(Playable { buffer, duration, loudness_db: None, meta })
 }
 
-// a module's stream downloads the same way as youtube's, it just never asks youtube for a fresh link
-fn start_module_stream(innertube: &Arc<InnerTube>, song_id: &str, found: modules::Found) -> Playable {
+// opens a module's manifest before selecting it, so an unusable DASH plan can fall through
+async fn start_module_stream(innertube: &Arc<InnerTube>, song_id: &str, found: &modules::Found) -> Option<Playable> {
     let provider = if found.module.is_empty() { "Module".into() } else { found.module.clone() };
+    let buffer = StreamBuffer::new();
+    if found.dash {
+        let http = innertube.play_http();
+        let plan = match crate::audio::dash::manifest(&http, &found.url, &buffer).await {
+            Ok(plan) => plan,
+            Err(reason) => {
+                crate::diag::log(&format!("DASH manifest rejected: {reason}"));
+                return None;
+            }
+        };
+        let duration = plan.duration;
+        let codec = plan.codec.as_deref().unwrap_or(&found.format).to_uppercase();
+        let codec = if codec.starts_with("MP4A.40.") { "AAC".into() } else { codec };
+        let meta = StreamMeta {
+            provider,
+            codec,
+            mime: Some("audio/mp4".into()),
+            sample_rate: plan.sample_rate.or(found.sample_rate),
+            bitrate: plan.bandwidth.or(found.bitrate),
+            media_id: song_id.to_string(),
+            ..StreamMeta::default()
+        };
+        tokio::spawn(crate::audio::dash::download(http, Ok(plan), buffer.clone()));
+        return Some(Playable { buffer, duration, loudness_db: None, meta });
+    }
     let codec = if found.format.is_empty() { "MODULE".into() } else { found.format.to_uppercase() };
     let info = StreamInfo {
-        url: found.url,
+        url: found.url.clone(),
         proxy_url: String::new(),
         headers: Default::default(),
         codec: codec.clone(),
@@ -1952,10 +1980,9 @@ fn start_module_stream(innertube: &Arc<InnerTube>, song_id: &str, found: modules
         mime_type: None,
         patched_init: None,
     };
-    let buffer = StreamBuffer::new();
-    tokio::spawn(download(innertube.clone(), song_id.to_string(), false, info, buffer.clone()));
+    tokio::spawn(download(innertube.clone(), song_id.to_string(), false, info, buffer.clone(), true));
     let meta = StreamMeta { provider, codec, media_id: song_id.to_string(), ..StreamMeta::default() };
-    Playable { buffer, duration: None, loudness_db: None, meta }
+    Some(Playable { buffer, duration: None, loudness_db: None, meta })
 }
 
 // turns youtube's reason into a plain sentence, so a dropped connection isn't blamed on youtube
@@ -2006,12 +2033,12 @@ async fn start_stream(innertube: &Arc<InnerTube>, song_id: &str, high_quality: b
         media_id: song_id.to_string(),
         device: None,
     };
-    tokio::spawn(download(innertube.clone(), song_id.to_string(), high_quality, info, buffer.clone()));
+    tokio::spawn(download(innertube.clone(), song_id.to_string(), high_quality, info, buffer.clone(), false));
     Ok(Playable { buffer, duration, loudness_db, meta })
 }
 
 // the whole song a chunk at a time into the buffer the decoder reads from, a link that stops working is swapped for a fresh one and the download carries on from the same byte
-async fn download(innertube: Arc<InnerTube>, song_id: String, high_quality: bool, mut info: StreamInfo, buffer: Arc<StreamBuffer>) {
+async fn download(innertube: Arc<InnerTube>, song_id: String, high_quality: bool, mut info: StreamInfo, buffer: Arc<StreamBuffer>, module: bool) {
     let mut at = 0u64;
     let mut total: Option<u64> = None;
     let mut refreshes = 0;
@@ -2052,6 +2079,14 @@ async fn download(innertube: Arc<InnerTube>, song_id: String, high_quality: bool
             buffer.finish(false);
             return;
         };
+        if module && at == 0 && crate::audio::dash::is_manifest(&response) {
+            let plan = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+                crate::audio::dash::manifest(&http, &info.url, &buffer).await
+            } else {
+                crate::audio::dash::read_manifest(response, &buffer).await
+            };
+            return crate::audio::dash::download(http, plan, buffer).await;
+        }
         let before = at;
         match take_answer(response, &buffer, &mut at, &mut total).await {
             Taken::Finished => return buffer.finish(true),

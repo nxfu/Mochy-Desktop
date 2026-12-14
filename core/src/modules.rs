@@ -112,6 +112,9 @@ pub struct Found {
     pub url: String,
     pub module: String,
     pub format: String,
+    pub dash: bool,
+    pub sample_rate: Option<i64>,
+    pub bitrate: Option<i64>,
 }
 
 fn store_path(dir: &Path) -> PathBuf {
@@ -509,24 +512,45 @@ pub async fn find_stream(http: &reqwest::Client, module: &Module, track: &Track)
         artist_ok.then_some(t)
     }).next()?;
     let direct = best.get("streamURL").or_else(|| best.get("streamUrl")).and_then(Value::as_str).map(str::to_string);
-    let (url, format) = match direct {
-        Some(u) => (u, String::new()),
+    let stream = match direct {
+        Some(url) => {
+            let mut stream = best.clone();
+            stream["url"] = Value::String(url);
+            stream
+        }
         None => {
             let id = best.get("id").map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))?;
             let stream_url = module.url("stream", &format!("stream/{id}"))?;
-            let stream: Value = http.get(stream_url).query(&module.params()).timeout(ASK_TIMEOUT).send().await.ok()?.json().await.ok()?;
-            if stream.get("encrypted").and_then(Value::as_bool) == Some(true) {
-                return None;
-            }
-            let format = stream.get("format").or_else(|| stream.get("codec")).and_then(Value::as_str).unwrap_or("").to_lowercase();
-            // segmented streams need a player this app doesn't have yet
-            if ["hls", "m3u8", "dash", "mpd"].iter().any(|f| format.contains(f)) {
-                return None;
-            }
-            (stream.get("url")?.as_str()?.to_string(), format)
+            http.get(stream_url).query(&module.params()).timeout(ASK_TIMEOUT).send().await.ok()?.json().await.ok()?
         }
     };
-    Some(Found { url, module: module.name.clone(), format })
+    stream_found(&module.name, &stream)
+}
+
+fn stream_found(module: &str, stream: &Value) -> Option<Found> {
+    let url = stream.get("url")?.as_str()?.to_string();
+    let format = stream.get("format").or_else(|| stream.get("codec")).and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let manifest = stream.get("manifest").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let mime = stream.get("mimeType").and_then(Value::as_str).unwrap_or("");
+    let dash = manifest == "dash" || manifest == "mpd"
+        || matches!(format.as_str(), "dash" | "mpd" | "application/dash+xml")
+        || mime.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("application/dash+xml"))
+        || url::Url::parse(&url).is_ok_and(|u| u.path().to_ascii_lowercase().ends_with(".mpd"));
+    if stream.get("encrypted").and_then(Value::as_bool) == Some(true)
+        || [manifest.as_str(), format.as_str()].iter().any(|label| label.contains("hls") || label.contains("m3u8"))
+    {
+        return None;
+    }
+    let format = if dash {
+        stream.get("codec").and_then(Value::as_str).unwrap_or("").to_lowercase()
+    } else {
+        format
+    };
+    Some(Found {
+        url, module: module.to_string(), format, dash,
+        sample_rate: stream.get("sampleRate").and_then(Value::as_i64).filter(|n| *n > 0),
+        bitrate: stream.get("bitrate").and_then(Value::as_f64).filter(|n| (1.0..=1_000_000_000.0).contains(n)).map(|n| n as i64),
+    })
 }
 
 fn norm(s: &str) -> String {
@@ -536,6 +560,30 @@ fn norm(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_stream_transport_is_independent_of_codec_and_extension() {
+        let mut stream = serde_json::json!({
+            "url": "https://example.test/opaque",
+            "format": "flac",
+            "codec": "flac",
+            "manifest": "dash",
+            "sampleRate": 96000,
+        });
+        let found = stream_found("Module", &stream).unwrap();
+        assert!(found.dash);
+        assert_eq!(found.format, "flac");
+        assert_eq!(found.sample_rate, Some(96000));
+        stream["manifest"] = Value::String("none".into());
+        assert!(!stream_found("Module", &stream).unwrap().dash);
+        stream["url"] = Value::String("https://example.test/music.MPD?token=value".into());
+        assert!(stream_found("Module", &stream).unwrap().dash);
+        stream["encrypted"] = Value::Bool(true);
+        assert!(stream_found("Module", &stream).is_none());
+        stream["encrypted"] = Value::Bool(false);
+        stream["format"] = Value::String("hls".into());
+        assert!(stream_found("Module", &stream).is_none());
+    }
 
     fn make_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut zip = Vec::new();

@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ struct Bytes {
     total: Option<u64>,
     done: bool,
     failed: bool,
+    error: Option<&'static str>,
     // the player moved on, so the download stops and a decoder waiting on it lets go
     dropped: bool,
 }
@@ -27,11 +29,12 @@ enum Backing {
 
 pub struct StreamBuffer {
     backing: Backing,
+    fragmented: AtomicBool,
 }
 
 impl Default for StreamBuffer {
     fn default() -> Self {
-        Self { backing: Backing::Memory { bytes: Mutex::new(Bytes::default()), arrived: Condvar::new() } }
+        Self { backing: Backing::Memory { bytes: Mutex::new(Bytes::default()), arrived: Condvar::new() }, fragmented: AtomicBool::new(false) }
     }
 }
 
@@ -43,7 +46,19 @@ impl StreamBuffer {
     // streams a local audio file straight from disk so large flac files never sit in ram
     pub fn from_file(path: PathBuf) -> Option<Arc<Self>> {
         let len = std::fs::metadata(&path).ok()?.len();
-        Some(Arc::new(Self { backing: Backing::File { path, len } }))
+        Some(Arc::new(Self { backing: Backing::File { path, len }, fragmented: AtomicBool::new(false) }))
+    }
+
+    pub(super) fn fragmented(&self) -> bool {
+        self.fragmented.load(Ordering::Acquire)
+    }
+
+    pub(super) fn mark_fragmented(&self) {
+        self.fragmented.store(true, Ordering::Release);
+        if let Backing::Memory { bytes, arrived } = &self.backing {
+            let _guard = bytes.lock();
+            arrived.notify_all();
+        }
     }
 
     pub fn set_total(&self, total: u64) {
@@ -59,17 +74,24 @@ impl StreamBuffer {
     pub fn push(&self, chunk: &[u8]) {
         if let Backing::Memory { bytes, arrived } = &self.backing {
             if let Ok(mut b) = bytes.lock() {
-                b.data.extend_from_slice(chunk);
+                if !b.dropped {
+                    b.data.extend_from_slice(chunk);
+                }
             }
             arrived.notify_all();
         }
     }
 
     pub fn finish(&self, ok: bool) {
+        self.finish_with_error(ok, None);
+    }
+
+    pub(super) fn finish_with_error(&self, ok: bool, error: Option<&'static str>) {
         if let Backing::Memory { bytes, arrived } = &self.backing {
             if let Ok(mut b) = bytes.lock() {
                 b.done = true;
                 b.failed = !ok || b.dropped;
+                b.error = error;
             }
             arrived.notify_all();
         }
@@ -103,6 +125,13 @@ impl StreamBuffer {
         }
     }
 
+    pub(super) fn error(&self) -> Option<&'static str> {
+        match &self.backing {
+            Backing::Memory { bytes, .. } => bytes.lock().ok()?.error,
+            Backing::File { .. } => None,
+        }
+    }
+
     // enough of the song is here to start it without waiting on the network
     pub fn has_enough(&self, bytes_needed: usize) -> bool {
         match &self.backing {
@@ -129,6 +158,7 @@ enum ReaderSource {
 // the decoder's view of the buffer, reads wait for bytes that haven't arrived yet
 pub struct Reader {
     source: ReaderSource,
+    pub(super) probing: Arc<AtomicBool>,
 }
 
 impl Reader {
@@ -140,7 +170,7 @@ impl Reader {
                 Err(_) => ReaderSource::Broken,
             },
         };
-        Self { source }
+        Self { source, probing: Arc::new(AtomicBool::new(false)) }
     }
 
     fn total(&self) -> Option<u64> {
@@ -149,6 +179,9 @@ impl Reader {
                 let Backing::Memory { bytes, arrived } = &buffer.backing else { return None };
                 let mut b = bytes.lock().ok()?;
                 while b.total.is_none() && !b.done {
+                    if buffer.fragmented() {
+                        return None;
+                    }
                     b = arrived.wait_timeout(b, Duration::from_millis(200)).ok()?.0;
                 }
                 b.total.or(Some(b.data.len() as u64))
@@ -221,7 +254,10 @@ impl Seek for Reader {
 
 impl symphonia::core::io::MediaSource for Reader {
     fn is_seekable(&self) -> bool {
-        true
+        // Symphonia asks for SeekFrom::End during MP4 probing on seekable sources.
+        // Once opened, indexed fragments can be revisited through normal byte seeks.
+        !self.probing.load(Ordering::Acquire) || !matches!(&self.source,
+            ReaderSource::Memory { buffer, .. } if buffer.fragmented())
     }
 
     fn byte_len(&self) -> Option<u64> {
