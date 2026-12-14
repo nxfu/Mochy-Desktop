@@ -330,6 +330,15 @@ checksum = "0d8c1fef690941d3e7788d328517591fecc684c084084702d6ff1641e993699a"
 
 [[package]]
 name = "block-buffer"
+version = "0.10.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
+dependencies = [
+ "generic-array",
+]
+
+[[package]]
+name = "block-buffer"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
@@ -512,7 +521,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.3.1",
  "rand_core",
 ]
 
@@ -752,6 +761,15 @@ dependencies = [
 
 [[package]]
 name = "cpufeatures"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "cpufeatures"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
@@ -825,6 +843,16 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crypto-common"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
+dependencies = [
+ "generic-array",
+ "typenum",
+]
+
+[[package]]
+name = "crypto-common"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
@@ -885,12 +913,22 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "digest"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+dependencies = [
+ "block-buffer 0.10.4",
+ "crypto-common 0.1.7",
+]
+
+[[package]]
+name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
- "block-buffer",
- "crypto-common",
+ "block-buffer 0.12.1",
+ "crypto-common 0.2.2",
 ]
 
 [[package]]
@@ -1434,6 +1472,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "generic-array"
+version = "0.14.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
+dependencies = [
+ "typenum",
+ "version_check",
+]
+
+[[package]]
 name = "gethostname"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1688,6 +1736,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
 dependencies = [
  "hashbrown 0.17.2",
+]
+
+[[package]]
+name = "hdf5-pure"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18a2ed6aa54b01776adf71049f7f776284c22d6febe772155ac040105ffbd126"
+dependencies = [
+ "byteorder",
+ "flate2",
 ]
 
 [[package]]
@@ -2278,7 +2336,7 @@ dependencies = [
  "rkyv",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
  "strum",
  "strum_macros",
  "tar",
@@ -2527,6 +2585,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-avf-audio",
  "objc2-foundation 0.3.2",
+ "openjoc-api",
  "pinyin",
  "pollster",
  "reqwest",
@@ -3180,6 +3239,141 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "openjoc-api"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6305e5b593e6b7d2fa62fcd0c8436cff3913c6bed038dde2e32c3aa4751b2f36"
+dependencies = [
+ "openjoc-eac3",
+ "openjoc-emdf",
+ "openjoc-joc",
+ "openjoc-oamd",
+ "openjoc-render",
+ "openjoc-scene",
+ "openjoc-sofa",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "openjoc-bitio"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffb9173c71263da2bb6851474f9cf149da4aada584e0f6e117177c16ffc37252"
+
+[[package]]
+name = "openjoc-eac3"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45e043d2db34bded2da01985ed26253dc6488bfc2f77dc3ee9e8481e851a4923"
+dependencies = [
+ "openjoc-bitio",
+ "openjoc-emdf",
+ "serde",
+]
+
+[[package]]
+name = "openjoc-emdf"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8038fb9396bfd5c9dacde79ba75c908d978da14ce680a7ba27d7a4b009f565b"
+dependencies = [
+ "openjoc-bitio",
+]
+
+[[package]]
+name = "openjoc-hrtf-distribution"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a01a7caf543df52acfa1a3f4808afa0a4537950ae92162711c07e5d757b604c"
+dependencies = [
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "openjoc-hrtf-sadie-ii-d1-ku100"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b68739498c84f158c86d45c3edd09a99c531ab9c53ee44f224ba230c4d1cf4e"
+dependencies = [
+ "openjoc-hrtf-distribution",
+]
+
+[[package]]
+name = "openjoc-hrtf-sadie-ii-d2-kemar"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "701ee525201336613415e8a41d8f50daf780cc571a693845dd014afbccacb4bd"
+dependencies = [
+ "openjoc-hrtf-distribution",
+]
+
+[[package]]
+name = "openjoc-joc"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9d2c1a97a00bb464859b39009ab92127b29edea5d84294a7ae0950fcffb561a"
+dependencies = [
+ "num-complex",
+ "openjoc-bitio",
+ "openjoc-qmf",
+ "serde",
+]
+
+[[package]]
+name = "openjoc-oamd"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe9ace8f2060387bf14e44168c7bb81e0c7a128e46239940407465da0a8b262d"
+dependencies = [
+ "openjoc-bitio",
+ "serde",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "openjoc-qmf"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea8ac40d18abcdc365cb1acf5bfde942aa3f2e6cafffd2e456ea884a9e8b20ef"
+dependencies = [
+ "num-complex",
+]
+
+[[package]]
+name = "openjoc-render"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4ddaf8770b21a69704d96beb434681ca1a3a7d4312bd0838f952c2426b35a3c"
+dependencies = [
+ "rustfft",
+]
+
+[[package]]
+name = "openjoc-scene"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f72e9ac69bea5554cebebb9ab8da5a4fe3d25761ebf6f718b636dcd8ea97047"
+dependencies = [
+ "openjoc-joc",
+ "openjoc-oamd",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "openjoc-sofa"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "535f614128c667e06d0fdfe3fc58d679978e6279a6069efe3b315344538ae6c3"
+dependencies = [
+ "hdf5-pure",
+ "openjoc-hrtf-sadie-ii-d1-ku100",
+ "openjoc-hrtf-sadie-ii-d2-kemar",
+ "openjoc-render",
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "option-ext"
@@ -4251,13 +4445,24 @@ dependencies = [
 
 [[package]]
 name = "sha2"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
+]
+
+[[package]]
+name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
- "cpufeatures",
- "digest",
+ "cpufeatures 0.3.1",
+ "digest 0.11.3",
 ]
 
 [[package]]

@@ -1941,7 +1941,7 @@ async fn start_module_stream(innertube: &Arc<InnerTube>, song_id: &str, found: &
     let buffer = StreamBuffer::new();
     if found.dash {
         let http = innertube.play_http();
-        let plan = match crate::audio::dash::manifest(&http, &found.url, &buffer).await {
+        let plan = match crate::audio::dash::manifest(&http, &found.url, &buffer, found.prefer_atmos).await {
             Ok(plan) => plan,
             Err(reason) => {
                 crate::diag::log(&format!("DASH manifest rejected: {reason}"));
@@ -1949,8 +1949,21 @@ async fn start_module_stream(innertube: &Arc<InnerTube>, song_id: &str, found: &
             }
         };
         let duration = plan.duration;
+        crate::diag::log(&format!(
+            "DASH stream selected codec={} atmos_requested={} sample_rate={:?} bandwidth={:?}",
+            plan.codec.as_deref().unwrap_or("unknown"),
+            found.prefer_atmos,
+            plan.sample_rate,
+            plan.bandwidth,
+        ));
         let codec = plan.codec.as_deref().unwrap_or(&found.format).to_uppercase();
-        let codec = if codec.starts_with("MP4A.40.") { "AAC".into() } else { codec };
+        let codec = if codec.starts_with("MP4A.40.") {
+            "AAC".into()
+        } else if found.prefer_atmos && matches!(codec.as_str(), "EC-3" | "EAC3" | "EAC3-JOC") {
+            "DOLBY ATMOS".into()
+        } else {
+            codec
+        };
         let meta = StreamMeta {
             provider,
             codec,
@@ -2081,9 +2094,9 @@ async fn download(innertube: Arc<InnerTube>, song_id: String, high_quality: bool
         };
         if module && at == 0 && crate::audio::dash::is_manifest(&response) {
             let plan = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-                crate::audio::dash::manifest(&http, &info.url, &buffer).await
+                crate::audio::dash::manifest(&http, &info.url, &buffer, false).await
             } else {
-                crate::audio::dash::read_manifest(response, &buffer).await
+                crate::audio::dash::read_manifest(response, &buffer, false).await
             };
             return crate::audio::dash::download(http, plan, buffer).await;
         }

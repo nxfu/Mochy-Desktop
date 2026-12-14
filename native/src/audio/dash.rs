@@ -49,6 +49,7 @@ pub async fn manifest(
     http: &Client,
     url: &str,
     buffer: &Arc<StreamBuffer>,
+    prefer_atmos: bool,
 ) -> Result<Manifest, String> {
     let response = http
         .get(url)
@@ -57,12 +58,13 @@ pub async fn manifest(
         .send()
         .await
         .map_err(|_| "manifest request failed")?;
-    read_manifest(response, buffer).await
+    read_manifest(response, buffer, prefer_atmos).await
 }
 
 pub async fn read_manifest(
     response: Response,
     buffer: &Arc<StreamBuffer>,
+    prefer_atmos: bool,
 ) -> Result<Manifest, String> {
     if !response.status().is_success() {
         return Err(format!("manifest HTTP {}", response.status().as_u16()));
@@ -70,7 +72,7 @@ pub async fn read_manifest(
     let base = response.url().clone();
     let data = body(response, MANIFEST_LIMIT, buffer).await?;
     let xml = std::str::from_utf8(&data).map_err(|_| "manifest is not UTF-8")?;
-    dash::parse(xml.trim_start_matches('\u{feff}'), &base)
+    dash::parse_with_atmos_preference(xml.trim_start_matches('\u{feff}'), &base, prefer_atmos)
         .ok_or_else(|| "unsupported or invalid manifest".into())
 }
 
@@ -243,7 +245,7 @@ mod tests {
             let buffer = StreamBuffer::new();
             let response = http.get(url).timeout(REQUEST_TIMEOUT).send().await.unwrap();
             assert!(is_manifest(&response));
-            let plan = read_manifest(response, &buffer).await.unwrap();
+            let plan = read_manifest(response, &buffer, false).await.unwrap();
             assert_eq!(fetch(&http, &plan.parts[0], &buffer).await.unwrap(), b"abc");
             assert_eq!(
                 fetch(&http, &plan.parts[1], &buffer).await.unwrap_err(),

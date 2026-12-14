@@ -54,6 +54,10 @@ fn part(base: &Url, path: &str, range: Option<&str>) -> Option<Part> {
 }
 
 pub fn parse(xml: &str, url: &Url) -> Option<Manifest> {
+    parse_with_atmos_preference(xml, url, false)
+}
+
+pub fn parse_with_atmos_preference(xml: &str, url: &Url, prefer_atmos: bool) -> Option<Manifest> {
     let doc = Document::parse(xml).ok()?;
     let root = doc.root_element();
     if !root.has_tag_name("MPD") || !matches!(root.attribute("type"), None | Some("static")) {
@@ -81,7 +85,7 @@ pub fn parse(xml: &str, url: &Url) -> Option<Manifest> {
             let codec = attr("codecs");
             let supported = codec.is_some_and(|c| {
                 let c = c.to_ascii_lowercase();
-                matches!(c.as_str(), "flac" | "alac" | "opus") || c.starts_with("mp4a.40.")
+                matches!(c.as_str(), "flac" | "alac" | "opus" | "ec-3" | "eac3" | "eac3-joc") || c.starts_with("mp4a.40.")
             });
             if codec.is_some() && !supported
                 || attr("mimeType").is_some_and(|m| m != "audio/mp4")
@@ -92,6 +96,13 @@ pub fn parse(xml: &str, url: &Url) -> Option<Manifest> {
             {
                 return None;
             }
+            // A requested Atmos stream is delivered as E-AC-3 JOC. Prefer it
+            // over a parallel stereo/lossless representation so its objects
+            // reach the JOC renderer instead of being silently discarded.
+            let is_atmos = codec.is_some_and(|c| matches!(c.to_ascii_lowercase().as_str(), "eac3-joc" | "ec-3" | "eac3"));
+            if is_atmos && !prefer_atmos {
+                return None;
+            }
             let lossless = codec
                 .is_some_and(|c| c.eq_ignore_ascii_case("flac") || c.eq_ignore_ascii_case("alac"));
             let bandwidth = attr("bandwidth")
@@ -100,7 +111,12 @@ pub fn parse(xml: &str, url: &Url) -> Option<Manifest> {
             let sample_rate = attr("audioSamplingRate")
                 .and_then(|s| s.parse::<u32>().ok())
                 .map(i64::from);
-            Some(((lossless, bandwidth), set, rep, codec, sample_rate))
+            let preference = match (prefer_atmos, is_atmos, lossless) {
+                (true, true, _) => 2,
+                (_, _, true) => 1,
+                _ => 0,
+            };
+            Some(((preference, bandwidth), set, rep, codec, sample_rate))
         })
         .collect::<Vec<_>>();
     candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.0));
@@ -326,5 +342,22 @@ mod tests {
         assert_eq!(parse(mpd, &base).unwrap().parts[1].range, Some((100, 199)));
         assert!(parse(&mpd.replace("100-199", "199-100"), &base).is_none());
         assert!(parse(&mpd.replace("<MPD>", r#"<MPD type="dynamic">"#), &base).is_none());
+    }
+
+    #[test]
+    fn prefers_eac3_atmos_representation_when_manifest_also_has_flac() {
+        let base = Url::parse("https://example.test/audio.mpd").unwrap();
+        let mpd = r#"<MPD mediaPresentationDuration="PT2S"><Period>
+          <AdaptationSet mimeType="audio/mp4">
+            <SegmentTemplate initialization="$RepresentationID$/init" media="$RepresentationID$/$Number$">
+              <SegmentTimeline><S d="1" r="1"/></SegmentTimeline>
+            </SegmentTemplate>
+            <Representation id="flac" codecs="flac" bandwidth="3000000"/>
+            <Representation id="atmos" codecs="ec-3" bandwidth="768000"/>
+          </AdaptationSet>
+        </Period></MPD>"#;
+        let parsed = parse_with_atmos_preference(mpd, &base, true).unwrap();
+        assert_eq!(parsed.codec.as_deref(), Some("ec-3"));
+        assert!(parsed.parts[0].url.as_str().contains("atmos/init"));
     }
 }

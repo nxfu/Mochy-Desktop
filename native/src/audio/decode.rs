@@ -18,6 +18,7 @@ use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Tr
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
+use openjoc_api::{BinauralConfig, OpenJocConfig, OpenJocPacket, OpenJocSession, RenderMode};
 
 // the resampler takes the song this many frames at a time
 const CHUNK: usize = 1024;
@@ -37,7 +38,8 @@ pub(crate) enum Command {
 // the song being decoded, its demuxer, its decoder and the resampler between its rate and the speaker's
 struct Session {
     format: Box<dyn FormatReader>,
-    decoder: Box<dyn AudioDecoder>,
+    decoder: Option<Box<dyn AudioDecoder>>,
+    joc: Option<OpenJocSession>,
     track: u32,
     meta: super::DecodedMeta,
     resampler: Option<Fft<f32>>,
@@ -400,14 +402,30 @@ fn open(buffer: Arc<StreamBuffer>, out_rate: u32) -> Result<Session, String> {
     let track_id = track.id;
     let time_base = track.time_base;
     let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("This song has no sound in it.")?.clone();
-    let decoder = codecs()
-        .make_audio_decoder(&params, &AudioDecoderOptions::default())
-        .map_err(|_| "This song comes in a format the app can't play yet.".to_string())?;
+    let is_eac3 = params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_EAC3;
+    let (decoder, joc, codec_name) = if is_eac3 {
+        let config = OpenJocConfig {
+            render_mode: RenderMode::Binaural,
+            speaker_layout: "7.1.4".to_owned(),
+            binaural: Some(BinauralConfig::builtin_generic("7.1.4")),
+            ..OpenJocConfig::default()
+        };
+        let session = OpenJocSession::new(config)
+            .map_err(|error| format!("Dolby Atmos renderer could not start: {error}"))?;
+        (None, Some(session), "DOLBY ATMOS (E-AC-3 JOC)".to_owned())
+    } else {
+        let decoder = codecs()
+            .make_audio_decoder(&params, &AudioDecoderOptions::default())
+            .map_err(|_| "This song comes in a format the app can't play yet.".to_string())?;
+        let name = decoder.codec_info().short_name.to_uppercase();
+        (Some(decoder), None, name)
+    };
     let in_rate = params.sample_rate.unwrap_or(44_100);
-    let channels = params.channels.as_ref().map(|c| c.count()).filter(|&n| n > 0);
+    let in_rate = if is_eac3 { 48_000 } else { in_rate };
+    let channels = if is_eac3 { Some(2) } else { params.channels.as_ref().map(|c| c.count()).filter(|&n| n > 0) };
     let meta = super::DecodedMeta {
-        codec: Some(decoder.codec_info().short_name.to_uppercase()),
-        sample_rate: params.sample_rate,
+        codec: Some(codec_name),
+        sample_rate: Some(in_rate),
         channels,
         bit_depth: params.bits_per_sample,
         resampled_from: (in_rate != out_rate).then_some(in_rate),
@@ -419,7 +437,7 @@ fn open(buffer: Arc<StreamBuffer>, out_rate: u32) -> Result<Session, String> {
         Some(Fft::<f32>::new(in_rate as usize, out_rate as usize, CHUNK, 2, FixedSync::Input).map_err(|_| "Couldn't match the speaker's sample rate.".to_string())?)
     };
     Ok(Session {
-        format, decoder, track: track_id, meta, resampler, pending: Vec::new(),
+        format, decoder, joc, track: track_id, meta, resampler, pending: Vec::new(),
         skip: 0, scratch: Vec::new(), dash_source: failed.fragmented().then_some((failed, out_rate)),
         time_base, input_rate: in_rate, demux_failed: false,
     })
@@ -467,7 +485,7 @@ impl Session {
             Err(_) if self.dash_source.is_some() => return false,
             Err(_) => {}
         }
-        self.decoder.reset();
+        if let Some(decoder) = &mut self.decoder { decoder.reset(); }
         self.pending.clear();
         if let Some(r) = &mut self.resampler {
             r.reset();
@@ -493,7 +511,34 @@ impl Session {
                 continue;
             }
             // a damaged packet is skipped rather than ending the song
-            let Ok(decoded) = self.decoder.decode(&packet) else { continue };
+            if let Some(joc) = &mut self.joc {
+                let result = joc.push_packet(OpenJocPacket {
+                    data: &packet.data,
+                    pts_samples: None,
+                    discontinuity: false,
+                    preroll: false,
+                });
+                if let Err(error) = result {
+                    crate::diag::log(&format!("Dolby Atmos access unit rejected: {error}"));
+                    continue;
+                }
+                match joc.receive_frame() {
+                    Some(frame) => {
+                        let mut stereo = frame.interleaved_f32;
+                        if self.skip > 0 {
+                            let drop = (self.skip as usize).min(stereo.len() / 2);
+                            stereo.drain(..drop * 2);
+                            self.skip -= drop as u64;
+                        }
+                        let out = self.resample(stereo, false);
+                        if !out.is_empty() { return Some(out); }
+                    }
+                    None => continue,
+                }
+                continue;
+            }
+            let Some(decoder) = &mut self.decoder else { continue };
+            let Ok(decoded) = decoder.decode(&packet) else { continue };
             let channels = decoded.spec().channels().count().max(1);
             self.scratch.clear();
             decoded.copy_to_vec_interleaved::<f32>(&mut self.scratch);

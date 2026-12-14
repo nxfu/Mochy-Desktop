@@ -121,6 +121,7 @@ pub struct Found {
     pub module: String,
     pub format: String,
     pub dash: bool,
+    pub prefer_atmos: bool,
     pub sample_rate: Option<i64>,
     pub bitrate: Option<i64>,
 }
@@ -532,7 +533,9 @@ pub async fn find_stream(http: &reqwest::Client, module: &Module, track: &Track)
             http.get(stream_url).query(&module.params()).timeout(ASK_TIMEOUT).send().await.ok()?.json().await.ok()?
         }
     };
-    stream_found(&module.name, &stream)
+    let mut found = stream_found(&module.name, &stream)?;
+    found.prefer_atmos = module.values.get("quality").is_some_and(|value| value.eq_ignore_ascii_case("DOLBY_ATMOS"));
+    Some(found)
 }
 
 fn stream_found(module: &str, stream: &Value) -> Option<Found> {
@@ -555,7 +558,7 @@ fn stream_found(module: &str, stream: &Value) -> Option<Found> {
         format
     };
     Some(Found {
-        url, module: module.to_string(), format, dash,
+        url, module: module.to_string(), format, dash, prefer_atmos: false,
         sample_rate: stream.get("sampleRate").and_then(Value::as_i64).filter(|n| *n > 0),
         bitrate: stream.get("bitrate").and_then(Value::as_f64).filter(|n| (1.0..=1_000_000_000.0).contains(n)).map(|n| n as i64),
     })

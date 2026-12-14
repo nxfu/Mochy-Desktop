@@ -108,8 +108,20 @@ fn module_row<'a>(shell: &mut Shell, ui: &mut Ui, m: &Module, i: usize) -> El<'a
     }
     let who = m.author.clone().map(|a| format!("By {a} · {}", m.base)).unwrap_or_else(|| m.base.clone());
     details = details.child(text(who, font(12.0, TEXT_TERTIARY).lines(1)));
+    let atmos_selected = m.values.get("quality").is_some_and(|value| value.eq_ignore_ascii_case("DOLBY_ATMOS"));
     for (k, setting) in m.settings.iter().enumerate() {
-        details = details.child(setting_row(shell, ui, m, setting, i, k));
+        // Some add-ons expose Atmos both as a quality choice and as a separate
+        // hint. The quality choice already enables Atmos at request time, so
+        // showing the hint's default "off" beside it is misleading.
+        if atmos_selected && setting.key == "atmos" {
+            details = details.child(
+                col().gap(4.0)
+                    .child(text(setting.label.clone(), bold(13.0, TEXT)))
+                    .child(text("Enabled by audio quality", font(11.5, TEXT_SECONDARY))),
+            );
+        } else {
+            details = details.child(setting_row(shell, ui, m, setting, i, k));
+        }
     }
     details = details.child(row().child(action_pill(ui, remove, "Remove", true, false)));
     col().w_full().child(head).child(details)
