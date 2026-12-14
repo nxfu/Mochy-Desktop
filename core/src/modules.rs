@@ -75,7 +75,15 @@ impl Module {
 
     // every setting's value (or its default), sent with each call
     fn params(&self) -> Vec<(String, String)> {
-        self.settings.iter().map(|s| (s.key.clone(), self.values.get(&s.key).cloned().unwrap_or_else(|| s.default.clone()))).collect()
+        let mut params: Vec<_> = self.settings.iter().map(|s| (s.key.clone(), self.values.get(&s.key).cloned().unwrap_or_else(|| s.default.clone()))).collect();
+        // Serein treats quality=DOLBY_ATMOS as an Atmos request, but an
+        // explicit atmos=off overrides that request on its stream endpoint.
+        if params.iter().any(|(key, value)| key == "quality" && value.eq_ignore_ascii_case("DOLBY_ATMOS")) {
+            if let Some((_, value)) = params.iter_mut().find(|(key, _)| key == "atmos") {
+                *value = "on".into();
+            }
+        }
+        params
     }
 
     fn url(&self, resource: &str, path: &str) -> Option<String> {
@@ -560,6 +568,22 @@ fn norm(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atmos_quality_overrides_conflicting_off_hint() {
+        let module = Module {
+            id: "test".into(), name: "Test".into(), version: "1".into(), description: "".into(), base: "https://example.test".into(),
+            author: None, icon: None, resources: vec!["search".into(), "stream".into()],
+            settings: vec![
+                Setting { key: "quality".into(), label: "Audio quality".into(), kind: "select".into(), default: "AUTO_LOSSLESS".into(), options: vec!["DOLBY_ATMOS".into()] },
+                Setting { key: "atmos".into(), label: "Dolby Atmos".into(), kind: "select".into(), default: "off".into(), options: vec!["off".into()] },
+            ],
+            values: BTreeMap::new(), endpoints: BTreeMap::new(), dir: None, shader: None, enabled: true, added_at: 0,
+        };
+        assert_eq!(module.params(), vec![("quality".into(), "AUTO_LOSSLESS".into()), ("atmos".into(), "off".into())]);
+        let module = Module { values: BTreeMap::from([("quality".into(), "DOLBY_ATMOS".into())]), ..module };
+        assert_eq!(module.params(), vec![("quality".into(), "DOLBY_ATMOS".into()), ("atmos".into(), "on".into())]);
+    }
 
     #[test]
     fn source_stream_transport_is_independent_of_codec_and_extension() {
