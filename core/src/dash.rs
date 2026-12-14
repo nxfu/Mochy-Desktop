@@ -345,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn prefers_eac3_atmos_representation_when_manifest_also_has_flac() {
+    fn prefers_supported_eac3_atmos_over_flac_and_unhandled_ac4() {
         let base = Url::parse("https://example.test/audio.mpd").unwrap();
         let mpd = r#"<MPD mediaPresentationDuration="PT2S"><Period>
           <AdaptationSet mimeType="audio/mp4">
@@ -353,6 +353,7 @@ mod tests {
               <SegmentTimeline><S d="1" r="1"/></SegmentTimeline>
             </SegmentTemplate>
             <Representation id="flac" codecs="flac" bandwidth="3000000"/>
+            <Representation id="ac4" codecs="ac-4" bandwidth="1800000"/>
             <Representation id="atmos" codecs="ec-3" bandwidth="768000"/>
           </AdaptationSet>
         </Period></MPD>"#;
